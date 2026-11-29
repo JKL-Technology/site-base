@@ -3,16 +3,56 @@
 #   ghcr.io/jkl-technology/<repo>:dev         from a push to the dev branch
 # Requires: site-base repo > Settings > Actions > General > Access:
 #   "Accessible from repositories in the JKL-Technology organization"
+#
+# assemble-versions: true  (pilseungShared) - instead of building the current files as the site,
+# builds a folder per version into ./build, served as /<version>/ by the repo's Dockerfile:
+#   legacy/<version>/   committed folders for versions that predate tagging (copied as-is)
+#   tags v<version>     every git tag, extracted from git (overrides a legacy folder of the same name)
+#   /dev/               the branch's working tree, on branch builds only
 name: Build site image
 
 on:
   workflow_call:
+    inputs:
+      assemble-versions:
+        type: boolean
+        default: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.assemble-versions && '0' || '1' }}
+
+      - name: Assemble versioned folders
+        if: inputs.assemble-versions
+        run: |
+          set -euo pipefail
+          rm -rf build && mkdir build
+          strip() { rm -rf "$1"/.github "$1"/.dockerignore "$1"/.gitignore "$1"/Dockerfile "$1"/legacy "$1"/shared-cache.conf; }
+          if [ -d legacy ]; then
+            for d in legacy/*/; do
+              v="$(basename "$d")"; cp -a "$d" "build/$v"; echo "legacy  $v"
+            done
+          fi
+          for tag in $(git tag -l 'v[0-9]*' --sort=version:refname); do
+            v="${tag#v}"
+            [ -d "build/$v" ] && echo "tag     $v (replaces legacy copy)" || echo "tag     $v"
+            rm -rf "build/$v"; mkdir -p "build/$v"
+            git archive "$tag" | tar -x -C "build/$v"
+            strip "build/$v"
+          done
+          if [ "${GITHUB_REF_TYPE}" = branch ]; then
+            mkdir -p build/dev
+            git archive HEAD | tar -x -C build/dev
+            strip build/dev
+            echo "branch  dev (from ${GITHUB_REF_NAME})"
+          fi
+          [ -n "$(ls -A build)" ] || { echo "No versions found (no v* tags and no legacy/ folders)"; exit 1; }
+          echo "### Versions in this image" >> "$GITHUB_STEP_SUMMARY"
+          ls build | sort -V | sed 's|^|- /|; s|$|/|' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Image name (GHCR requires lowercase)
         id: img
