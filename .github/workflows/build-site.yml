@@ -8,7 +8,10 @@
 # builds a folder per version into ./build, served as /<version>/ by the repo's Dockerfile:
 #   legacy/<version>/   committed folders for versions that predate tagging (copied as-is)
 #   tags v<version>     every git tag, extracted from git (overrides a legacy folder of the same name)
-#   /dev/               the branch's working tree, on branch builds only
+#   /dev/               the dev branch's working tree, on dev branch builds only
+# Versions tagged before the workflow existed can't trigger a build themselves: run the workflow
+# manually on main (Actions > Build image > Run workflow) and the image is tagged with the newest
+# version found, e.g. :3.0.2.
 name: Build site image
 
 on:
@@ -27,6 +30,7 @@ jobs:
           fetch-depth: ${{ inputs.assemble-versions && '0' || '1' }}
 
       - name: Assemble versioned folders
+        id: asm
         if: inputs.assemble-versions
         run: |
           set -euo pipefail
@@ -44,13 +48,14 @@ jobs:
             git archive "$tag" | tar -x -C "build/$v"
             strip "build/$v"
           done
-          if [ "${GITHUB_REF_TYPE}" = branch ]; then
+          if [ "${GITHUB_REF_TYPE}" = branch ] && [ "${GITHUB_REF_NAME}" = dev ]; then
             mkdir -p build/dev
             git archive HEAD | tar -x -C build/dev
             strip build/dev
             echo "branch  dev (from ${GITHUB_REF_NAME})"
           fi
           [ -n "$(ls -A build)" ] || { echo "No versions found (no v* tags and no legacy/ folders)"; exit 1; }
+          echo "latest=$(ls build | grep -vx dev | sort -V | tail -1)" >> "$GITHUB_OUTPUT"
           echo "### Versions in this image" >> "$GITHUB_STEP_SUMMARY"
           ls build | sort -V | sed 's|^|- /|; s|$|/|' >> "$GITHUB_STEP_SUMMARY"
 
@@ -65,6 +70,7 @@ jobs:
           tags: |
             type=match,pattern=v(.*),group=1
             type=ref,event=branch
+            type=raw,value=${{ steps.asm.outputs.latest }},enable=${{ inputs.assemble-versions && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && steps.asm.outputs.latest != '' }}
 
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
