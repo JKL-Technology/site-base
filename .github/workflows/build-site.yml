@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf build && mkdir build
-          strip() { rm -rf "$1"/.github "$1"/.dockerignore "$1"/.gitignore "$1"/Dockerfile "$1"/legacy "$1"/shared-cache.conf; }
+          strip() { rm -rf "$1"/.github "$1"/.dockerignore "$1"/.gitignore "$1"/.gitattributes "$1"/Dockerfile "$1"/legacy "$1"/shared-cache.conf; }
           if [ -d legacy ]; then
             for d in legacy/*/; do
               v="$(basename "$d")"; cp -a "$d" "build/$v"; echo "legacy  $v"
