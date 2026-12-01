@@ -12,6 +12,7 @@
 # Versions tagged before the workflow existed can't trigger a build themselves: run the workflow
 # manually on main (Actions > Build image > Run workflow) and the image is tagged with the newest
 # version found, e.g. :3.0.2.
+# Every non-dev versioned build is also tagged :latest - app images copy the newest version from it.
 name: Build site image
 
 on:
@@ -35,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf build && mkdir build
-          strip() { rm -rf "$1"/.github "$1"/.dockerignore "$1"/.gitignore "$1"/.gitattributes "$1"/Dockerfile "$1"/legacy "$1"/shared-cache.conf; }
+          strip() { rm -rf "$1"/.github "$1"/.dockerignore "$1"/.gitignore "$1"/Dockerfile "$1"/legacy "$1"/shared-cache.conf; }
           if [ -d legacy ]; then
             for d in legacy/*/; do
               v="$(basename "$d")"; cp -a "$d" "build/$v"; echo "legacy  $v"
@@ -71,6 +72,7 @@ jobs:
             type=match,pattern=v(.*),group=1
             type=ref,event=branch
             type=raw,value=${{ steps.asm.outputs.latest }},enable=${{ inputs.assemble-versions && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && steps.asm.outputs.latest != '' }}
+            type=raw,value=latest,enable=${{ inputs.assemble-versions && github.ref_name != 'dev' }}
 
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
