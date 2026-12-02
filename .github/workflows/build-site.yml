@@ -12,12 +12,20 @@
 # Versions tagged before the workflow existed can't trigger a build themselves: run the workflow
 # manually on main (Actions > Build image > Run workflow) and the image is tagged with the newest
 # version found, e.g. :3.0.2.
+# Every non-dev versioned build is also tagged :latest - app images copy the newest version from it.
 name: Build site image
 
 on:
   workflow_call:
     inputs:
       assemble-versions:
+        type: boolean
+        default: false
+      api-set-tags:
+        description: >-
+          pilSeungNet: turn tags named <set>-v<version> (e.g. payments-v3.0.7) into
+          versions/<set>/<version>/ = api/<set>/ as it was at that tag. Other tags
+          (release tags like v2026.12.15, archive/...) are ignored.
         type: boolean
         default: false
 
@@ -27,7 +35,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: ${{ inputs.assemble-versions && '0' || '1' }}
+          fetch-depth: ${{ (inputs.assemble-versions || inputs.api-set-tags) && '0' || '1' }}
+
+      - name: Build API set versions from tags
+        if: inputs.api-set-tags
+        run: |
+          set -euo pipefail
+          found=0; from_tags=" "
+          for tag in $(git tag -l | grep -E '^[a-z][a-z0-9_]*-v[0-9][0-9.]*$' | sort -V); do
+            set_name="${tag%%-v*}"; v="${tag#*-v}"
+            if ! git cat-file -e "$tag:api/$set_name" 2>/dev/null; then
+              echo "::error::tag $tag: api/$set_name doesn't exist at that commit"; exit 1
+            fi
+            dest="versions/$set_name/$v"
+            [ -d "$dest" ] && echo "tag     $set_name/$v (replaces the folder committed in versions/)" || echo "tag     $set_name/$v"
+            rm -rf "$dest"; mkdir -p "$dest"
+            git archive "$tag" "api/$set_name" | tar -x --strip-components=2 -C "$dest"
+            found=$((found+1)); from_tags="$from_tags$set_name/$v/ "
+          done
+          for d in versions/*/*/; do
+            [ -d "$d" ] || continue
+            case "$from_tags" in *" ${d#versions/} "*) continue ;; esac
+            git ls-files --error-unmatch "$d" >/dev/null 2>&1 && echo "legacy  ${d#versions/}"
+          done
+          echo "### API set versions in this image" >> "$GITHUB_STEP_SUMMARY"
+          (cd versions 2>/dev/null && ls -d */*/ 2>/dev/null | sort -V | sed 's|^|- /|') >> "$GITHUB_STEP_SUMMARY" || true
+          echo "$found version(s) built from tags"
 
       - name: Assemble versioned folders
         id: asm
@@ -71,6 +104,7 @@ jobs:
             type=match,pattern=v(.*),group=1
             type=ref,event=branch
             type=raw,value=${{ steps.asm.outputs.latest }},enable=${{ inputs.assemble-versions && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && steps.asm.outputs.latest != '' }}
+            type=raw,value=latest,enable=${{ inputs.assemble-versions && github.ref_name != 'dev' }}
 
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
